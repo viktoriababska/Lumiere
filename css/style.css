@@ -3893,3 +3893,27 @@ html body .hero-section .hero-desc {
 @media (max-width: 359px) {
   .catalog-products { grid-template-columns: 1fr !important; }
 }
+
+/* Lumiere checkout: email-order progress, consent and success confirmation. */
+.checkout-consent{display:flex;align-items:flex-start;gap:10px;cursor:pointer;margin:12px 0 4px;font:400 12px/1.6 var(--body);color:var(--ink)}
+.checkout-consent input{width:17px;min-width:17px;height:17px;margin:2px 0 0;accent-color:#866b59;cursor:pointer}
+.checkout-consent span{flex:1;min-width:0}
+.checkout-consent a{color:inherit;text-underline-offset:3px;text-decoration:underline}
+.checkout-honey{position:absolute!important;left:-9999px!important;width:1px!important;height:1px!important;opacity:0!important;pointer-events:none!important}
+.checkout-send-status{min-height:0;margin:0 0 10px;font:500 12px/1.6 var(--body)}
+.checkout-send-status:empty{display:none}
+.checkout-send-status.is-pending{color:var(--muted)}
+.checkout-send-status.is-error{color:#b14842}
+.checkout-form button[type=submit].is-sending{opacity:.82;cursor:wait;pointer-events:none}
+.checkout-success{padding:22px 12px 12px;text-align:center;color:var(--ink)}
+.checkout-success-icon{display:inline-grid;place-items:center;width:58px;height:58px;border:1px solid #a4b4a6;border-radius:50%;background:#edf4ed;color:#486b50;font-size:28px;margin-bottom:18px}
+.checkout-success h3{font:400 clamp(23px,4vw,32px)/1.25 var(--head);margin:0 0 12px;color:inherit}
+.checkout-success p{font:400 13px/1.75 var(--body);max-width:400px;margin:0 auto 18px;color:var(--muted)}
+.checkout-success .checkout-success-number{font-size:12px;letter-spacing:.025em;color:var(--ink)}
+.checkout-success .btn{margin-top:20px}
+html[data-theme=dark] .checkout-send-status.is-error{color:#ffd0c6}
+html[data-theme=dark] .checkout-consent{color:#e8dcd4}
+html[data-theme=dark] .checkout-success{color:#f4eee8}
+html[data-theme=dark] .checkout-success-icon{background:#263c31;color:#cde6d4;border-color:#5a8067}
+html[data-theme=dark] .checkout-success .checkout-success-number{color:#e8dcd4}
+@media (max-width:480px){.checkout-consent{font-size:12px}.checkout-success{padding:12px 0 4px}}

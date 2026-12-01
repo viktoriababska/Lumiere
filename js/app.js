@@ -18,8 +18,8 @@ function updateBadges(){const badge=$('#cart-badge');if(badge){badge.textContent
 function saveCart(){write('cart',cart);updateBadges()}
 function addProduct(id,size){const p=products[id];if(!p)return;const found=cart.find(x=>x.id===id&&x.size===size);if(found)found.qty++;else cart.push({id,size,qty:1});saveCart();closeModal();toast(`${p.name} · ${size} — додано до кошика`)}
 
-/* LAB 9 + LAB 11: checkout form validation and defensive input handling.
-   The checkout is demonstrational only: no server request or payment is made. */
+/* Checkout: client-side validation + order request sent to FormSubmit.
+   Payment is NOT taken on this website. The owner confirms orders separately. */
 function setupCheckoutValidation(form, onSuccess) {
   const namePattern = /^[\p{L}\p{M}][\p{L}\p{M}ʼ’'\-]*(?:\s+[\p{L}\p{M}][\p{L}\p{M}ʼ’'\-]*)+$/u;
   const phonePattern = /^\+380\d{9}$/;
@@ -57,6 +57,27 @@ function setupCheckoutValidation(form, onSuccess) {
   const names = Object.keys(rules);
   const fields = Object.fromEntries(names.map(name => [name, form.elements.namedItem(name)]));
   let submitted = false;
+  let pending = false;
+  const submitButton = form.querySelector('button[type="submit"]');
+  const submitLabel = submitButton?.innerHTML || '';
+  const consent = form.querySelector('#checkout-consent');
+  const consentError = form.querySelector('#checkout-error-consent');
+  const status = form.querySelector('#checkout-send-status');
+  function showStatus(message, state = '') {
+    if (!status) return;
+    status.textContent = message;
+    status.className = 'checkout-send-status' + (state ? ' is-' + state : '');
+  }
+  function validateConsent() {
+    const error = !consent?.checked;
+    if (consentError) consentError.textContent = error ? 'Підтвердьте згоду на передавання даних для обробки заявки.' : '';
+    consent?.setAttribute('aria-invalid', String(error));
+    return !error;
+  }
+  consent?.addEventListener('change', () => {
+    if (submitted) validateConsent();
+    showStatus('');
+  });
   function validate(name) {
     const input = fields[name];
     if (!input) return true;
@@ -81,21 +102,107 @@ function setupCheckoutValidation(form, onSuccess) {
       if (summary) summary.textContent = '';
     });
   }
-  form.addEventListener('submit', event => {
+  form.addEventListener('submit', async event => {
     event.preventDefault();
+    if (pending) return;
     submitted = true;
     let firstInvalid = null;
     for (const name of names) {
       if (!validate(name) && !firstInvalid) firstInvalid = fields[name];
     }
+    if (!validateConsent() && !firstInvalid) firstInvalid = consent;
     if (firstInvalid) {
       const summary = form.querySelector('#checkout-form-summary');
-      if (summary) summary.textContent = 'Перевірте позначені поля перед підтвердженням.';
+      if (summary) summary.textContent = 'Перевірте позначені поля перед надсиланням.';
       firstInvalid.focus({ preventScroll: false });
       return;
     }
-    onSuccess();
+    if (!cart.length) {
+      showStatus('Кошик порожній. Додайте сукню перед оформленням.', 'error');
+      return;
+    }
+    pending = true;
+    if (submitButton) {
+      submitButton.disabled = true;
+      submitButton.classList.add('is-sending');
+      submitButton.textContent = 'Надсилаємо замовлення…';
+    }
+    showStatus('З’єднуємося із сервісом надсилання. Не закривайте вікно.', 'pending');
+    try {
+      const orderNumber = await sendCheckoutEmail(form);
+      onSuccess(orderNumber);
+      const overlay = form.closest('.modal-overlay');
+      if (overlay && form.isConnected) {
+        const title = overlay.querySelector('.modal-head h2');
+        if (title) title.textContent = 'Замовлення надіслано';
+        const confirmation = document.createElement('div');
+        confirmation.className = 'checkout-success';
+        confirmation.setAttribute('role', 'status');
+        confirmation.innerHTML = `<span class="checkout-success-icon" aria-hidden="true">✓</span><h3>Дякуємо за замовлення!</h3><p>Вашу заявку надіслано. Ми зв’яжемося з вами для підтвердження наявності товарів, доставки та оплати.</p><p class="checkout-success-number">Номер заявки: <strong>${orderNumber}</strong></p><button type="button" class="btn btn-dark btn-block" data-close>Продовжити покупки</button>`;
+        confirmation.querySelector('[data-close]')?.addEventListener('click', closeModal);
+        form.replaceWith(confirmation);
+        confirmation.querySelector('button')?.focus({ preventScroll: true });
+      } else {
+        toast('Заявку на замовлення надіслано. Ми зв’яжемося з вами.');
+      }
+    } catch (error) {
+      showStatus('Не вдалося надіслати заявку. Перевірте інтернет і спробуйте ще раз. Дані та кошик збережені.', 'error');
+      console.warn('Lumiere checkout: submission not confirmed', error);
+    } finally {
+      pending = false;
+      if (submitButton && submitButton.isConnected) {
+        submitButton.disabled = false;
+        submitButton.classList.remove('is-sending');
+        submitButton.innerHTML = submitLabel;
+      }
+    }
   });
+}
+
+// FormSubmit sends the request to the owner's mailbox after one-time address activation.
+// A successful API response confirms acceptance by the service, not actual delivery or payment.
+async function sendCheckoutEmail(form) {
+  const orderNumber = 'LM-' + new Date().toISOString().slice(2, 10).replace(/-/g, '') + '-' + Math.random().toString(36).slice(2, 7).toUpperCase();
+  const values = Object.fromEntries(['name', 'phone', 'email', 'delivery', 'comment'].map(key => [key, form.elements.namedItem(key)?.value.trim() || '']));
+  const total = cart.reduce((sum, x) => sum + products[x.id].price * x.qty, 0);
+  const items = cart.map((x, index) => {
+    const p = products[x.id];
+    return `${index + 1}. ${p.name} | Розмір: ${x.size} | Кількість: ${x.qty} | Ціна за 1 шт.: ${money(p.price)} | Сума: ${money(p.price * x.qty)}`;
+  }).join('\n');
+  const payload = {
+    _subject: 'Lumiere — нове замовлення ' + orderNumber,
+    _template: 'table',
+    _captcha: 'false',
+    _honey: form.elements.namedItem('_honey')?.value || '',
+    _replyto: values.email,
+    'Номер заявки': orderNumber,
+    'Ім’я та прізвище': values.name,
+    'Телефон': values.phone,
+    email: values.email,
+    'Місто та відділення доставки': values.delivery,
+    'Товари, розміри та кількість': items,
+    'Разом за товари': money(total),
+    'Коментар': values.comment || 'Без коментаря',
+    'Дата заявки': new Date().toLocaleString('uk-UA'),
+    'Сторінка замовлення': location.href
+  };
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 20000);
+  try {
+    const response = await fetch('https://formsubmit.co/ajax/viktoriababskaa@gmail.com', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+      body: JSON.stringify(payload),
+      signal: controller.signal
+    });
+    const data = await response.json();
+    if (!response.ok || (data?.success !== true && data?.success !== 'true')) {
+      throw new Error('Email provider did not accept the order request');
+    }
+    return orderNumber;
+  } finally {
+    clearTimeout(timeout);
+  }
 }
 
 function openModal(type,extra={}){const root=$('#app-modal-root');if(!root)return;if(!root.querySelector('.modal-overlay'))previousFocus=document.activeElement;let title='',body='',center=false;
@@ -108,21 +215,25 @@ if(type==='checkout'){
   title='Оформлення замовлення';
   body=`<p class="modal-muted">Замовлення: ${count()} шт. · ${money(cart.reduce((s,x)=>s+products[x.id].price*x.qty,0))}</p>
     <form class="modal-form checkout-form" id="checkout-form" novalidate>
-      <p class="checkout-intro">Перевірте контактні дані. Це демонстраційна форма без оплати та надсилання замовлення.</p>
+      <p class="checkout-intro">Перевірте контактні дані та склад замовлення. Після надсилання ми зв’яжемося з вами для підтвердження деталей.</p>
       <div class="checkout-field"><label for="checkout-name">Ім’я та прізвище <span aria-hidden="true">*</span></label><input id="checkout-name" name="name" required autocomplete="name" maxlength="80" placeholder="Анна Коваль" aria-describedby="checkout-error-name" aria-invalid="false"><p class="checkout-error" id="checkout-error-name" aria-live="polite"></p></div>
       <div class="checkout-field"><label for="checkout-phone">Телефон <span aria-hidden="true">*</span></label><input id="checkout-phone" name="phone" type="tel" inputmode="tel" required maxlength="13" placeholder="+380XXXXXXXXX" autocomplete="tel" aria-describedby="checkout-error-phone" aria-invalid="false"><p class="checkout-error" id="checkout-error-phone" aria-live="polite"></p></div>
       <div class="checkout-field"><label for="checkout-email">Електронна пошта <span aria-hidden="true">*</span></label><input id="checkout-email" name="email" type="email" required maxlength="254" placeholder="name@example.com" autocomplete="email" aria-describedby="checkout-error-email" aria-invalid="false"><p class="checkout-error" id="checkout-error-email" aria-live="polite"></p></div>
       <div class="checkout-field"><label for="checkout-delivery">Місто та відділення доставки <span aria-hidden="true">*</span></label><input id="checkout-delivery" name="delivery" required maxlength="120" placeholder="Львів, відділення №5" autocomplete="off" aria-describedby="checkout-error-delivery" aria-invalid="false"><p class="checkout-error" id="checkout-error-delivery" aria-live="polite"></p></div>
       <div class="checkout-field"><label for="checkout-comment">Коментар до замовлення</label><textarea id="checkout-comment" name="comment" maxlength="500" placeholder="Необов’язково" aria-describedby="checkout-error-comment" aria-invalid="false"></textarea><p class="checkout-error" id="checkout-error-comment" aria-live="polite"></p></div>
+      <label class="checkout-consent" for="checkout-consent"><input type="checkbox" id="checkout-consent" name="consent" required aria-describedby="checkout-error-consent"><span>Погоджуюся з <a href="privacy.html" target="_blank" rel="noopener noreferrer">політикою конфіденційності</a> та передаванням контактних даних через сервіс FormSubmit для обробки заявки.</span></label>
+      <p class="checkout-error" id="checkout-error-consent" aria-live="polite"></p>
+      <input class="checkout-honey" type="text" name="_honey" tabindex="-1" autocomplete="off" aria-hidden="true">
       <p class="checkout-summary" id="checkout-form-summary" role="alert" aria-live="assertive"></p>
-      <button class="btn btn-dark btn-block" type="submit">Підтвердити демо-замовлення <span aria-hidden="true">↗</span></button>
-      <p class="form-disclaimer">Демо-оформлення: платіж та доставка не виконуються, серверного замовлення немає.</p>
+      <p class="checkout-send-status" id="checkout-send-status" role="status" aria-live="polite"></p>
+      <button class="btn btn-dark btn-block" type="submit">Надіслати замовлення <span aria-hidden="true">↗</span></button>
+      <p class="form-disclaimer">Оплата на сайті не проводиться. Ми зв’яжемося з вами для узгодження наявності товарів, способу оплати й доставки.</p>
     </form>`;
 }
 
 if(type==='quickview'){const p=products[extra.id];if(!p){toast('Модель не знайдена. Оновіть каталог.',true);return;}const candidate=p.image.replace(/\.jpg$/i,'-quickview.jpg');const previewImage=p.image.endsWith('.webp')?p.image:candidate;title=p.name;center=true;body=`<div class="quickview-grid"><figure class="quickview-image-wrap"><img src="${previewImage}" alt="${p.name}"></figure><section class="quickview-details" aria-label="Інформація про товар"><p class="section-tag">LUMIERE</p><h3>${money(p.price)}</h3><p class="modal-muted">${p.category==='set'?'Комплект':'Сукня'} · Колекція Lumiere</p><p class="size-help">Розміри для вибору: ${p.sizes.join(', ')}</p><button class="btn btn-dark btn-block" data-add="${p.id}">Обрати розмір</button><button class="btn btn-outline btn-block" data-favorite="${p.id}">Додати в обране ♡</button></section></div>`}
 if(type==='reset-password'){title='Відновлення пароля';center=true;body='<p class="modal-muted">Введіть email — у реальному сервісі на нього надійде посилання для відновлення.</p><form class="modal-form" id="reset-form"><label>Електронна пошта<input type="email" name="email" required placeholder="name@example.com"></label><button class="btn btn-dark btn-block">Надіслати інструкцію</button></form>'}
-const overlay=document.createElement('div');overlay.className='modal-overlay modal-'+type;overlay.innerHTML=`<section class="modal-panel ${center?'center-panel':''}" role="dialog" aria-modal="true" aria-label="${title}"><div class="modal-head"><h2>${title}</h2><button class="modal-close" data-close aria-label="Закрити">×</button></div>${body}</section>`;root.replaceChildren(overlay);document.body.classList.add('modal-open');requestAnimationFrame(()=>overlay.classList.add('is-open'));overlay.querySelector('.modal-close')?.focus({preventScroll:true});overlay.addEventListener('click',e=>{if(e.target===overlay||e.target.closest('[data-close]'))closeModal()});overlay.querySelectorAll('[data-open]').forEach(b=>b.addEventListener('click',event=>{event.preventDefault();event.stopPropagation();openModal(b.dataset.open)}));overlay.querySelectorAll('[data-add]').forEach(b=>b.addEventListener('click',event=>{event.preventDefault();event.stopPropagation();openModal('size',{id:b.dataset.add})}));overlay.querySelectorAll('[data-size]').forEach(b=>b.addEventListener('click',()=>{selectedSize=b.dataset.size;overlay.querySelectorAll('[data-size]').forEach(x=>x.classList.toggle('is-selected',x===b));const confirm=$('#confirm-add',overlay);if(confirm)confirm.disabled=false}));$('#confirm-add',overlay)?.addEventListener('click',()=>{if(pendingProduct&&selectedSize)addProduct(pendingProduct,selectedSize)});overlay.querySelectorAll('[data-qty]').forEach(b=>b.addEventListener('click',()=>{const item=cart.find(x=>x.id===b.dataset.id&&x.size===b.dataset.size);if(!item)return;item.qty+=Number(b.dataset.qty);if(item.qty<=0)cart=cart.filter(x=>x!==item);saveCart();refreshCartModal(overlay,b)}));overlay.querySelectorAll('[data-remove]').forEach(b=>b.addEventListener('click',()=>{cart=cart.filter(x=>!(x.id===b.dataset.remove&&x.size===b.dataset.size));saveCart();refreshCartModal(overlay,b,true)}));overlay.querySelectorAll('[data-unfavorite]').forEach(b=>b.addEventListener('click',()=>{favorites=favorites.filter(x=>x!==b.dataset.unfavorite);write('favorites',favorites);updateBadges();openModal('favorites')}));overlay.querySelectorAll('[data-favorite]').forEach(b=>b.addEventListener('click',()=>toggleFavorite(b.dataset.favorite)));overlay.querySelector('#advisor-form')?.addEventListener('submit',e=>{e.preventDefault();const d=new FormData(e.currentTarget),ch=+d.get('chest'),wa=+d.get('waist'),hip=+d.get('hips');if(!ch||!wa||!hip)return;const avg=(ch+wa+hip)/3;let size=avg<81?'XS':avg<89?'S':avg<97?'M':avg<105?'L':'XL';const slot=$('#advisor-result-slot');slot.innerHTML=`<div class="advisor-result"><span class="section-tag">ВАША РЕКОМЕНДАЦІЯ</span><h3>Орієнтовний розмір: ${size}</h3><p>Результат розраховано за введеними мірками як загальну підказку. Для конкретного виробу перевірте доступність розміру в картці товару.</p><button type="button" class="btn btn-dark btn-block" id="save-measurements">Зберегти мірки на цьому пристрої</button></div>`;$('#save-measurements').addEventListener('click',()=>{write('measurements',{ch,wa,hip,size});toast('Мірки збережено на цьому пристрої')})});overlay.querySelector('#contact-form')?.addEventListener('submit',e=>{e.preventDefault();closeModal();toast('Дякуємо! Форма працює в демо-режимі; повідомлення не відправлено на сервер.')});if (type === 'checkout') setupCheckoutValidation(overlay.querySelector('#checkout-form'), () => { cart=[];saveCart();closeModal();toast('Демо-замовлення оформлено. Оплата не виконувалась.'); });overlay.querySelector('#reset-form')?.addEventListener('submit',e=>{e.preventDefault();closeModal();toast('Демо: лист не відправлявся, підключіть сервіс авторизації.')});}
+const overlay=document.createElement('div');overlay.className='modal-overlay modal-'+type;overlay.innerHTML=`<section class="modal-panel ${center?'center-panel':''}" role="dialog" aria-modal="true" aria-label="${title}"><div class="modal-head"><h2>${title}</h2><button class="modal-close" data-close aria-label="Закрити">×</button></div>${body}</section>`;root.replaceChildren(overlay);document.body.classList.add('modal-open');requestAnimationFrame(()=>overlay.classList.add('is-open'));overlay.querySelector('.modal-close')?.focus({preventScroll:true});overlay.addEventListener('click',e=>{if(e.target===overlay||e.target.closest('[data-close]'))closeModal()});overlay.querySelectorAll('[data-open]').forEach(b=>b.addEventListener('click',event=>{event.preventDefault();event.stopPropagation();openModal(b.dataset.open)}));overlay.querySelectorAll('[data-add]').forEach(b=>b.addEventListener('click',event=>{event.preventDefault();event.stopPropagation();openModal('size',{id:b.dataset.add})}));overlay.querySelectorAll('[data-size]').forEach(b=>b.addEventListener('click',()=>{selectedSize=b.dataset.size;overlay.querySelectorAll('[data-size]').forEach(x=>x.classList.toggle('is-selected',x===b));const confirm=$('#confirm-add',overlay);if(confirm)confirm.disabled=false}));$('#confirm-add',overlay)?.addEventListener('click',()=>{if(pendingProduct&&selectedSize)addProduct(pendingProduct,selectedSize)});overlay.querySelectorAll('[data-qty]').forEach(b=>b.addEventListener('click',()=>{const item=cart.find(x=>x.id===b.dataset.id&&x.size===b.dataset.size);if(!item)return;item.qty+=Number(b.dataset.qty);if(item.qty<=0)cart=cart.filter(x=>x!==item);saveCart();refreshCartModal(overlay,b)}));overlay.querySelectorAll('[data-remove]').forEach(b=>b.addEventListener('click',()=>{cart=cart.filter(x=>!(x.id===b.dataset.remove&&x.size===b.dataset.size));saveCart();refreshCartModal(overlay,b,true)}));overlay.querySelectorAll('[data-unfavorite]').forEach(b=>b.addEventListener('click',()=>{favorites=favorites.filter(x=>x!==b.dataset.unfavorite);write('favorites',favorites);updateBadges();openModal('favorites')}));overlay.querySelectorAll('[data-favorite]').forEach(b=>b.addEventListener('click',()=>toggleFavorite(b.dataset.favorite)));overlay.querySelector('#advisor-form')?.addEventListener('submit',e=>{e.preventDefault();const d=new FormData(e.currentTarget),ch=+d.get('chest'),wa=+d.get('waist'),hip=+d.get('hips');if(!ch||!wa||!hip)return;const avg=(ch+wa+hip)/3;let size=avg<81?'XS':avg<89?'S':avg<97?'M':avg<105?'L':'XL';const slot=$('#advisor-result-slot');slot.innerHTML=`<div class="advisor-result"><span class="section-tag">ВАША РЕКОМЕНДАЦІЯ</span><h3>Орієнтовний розмір: ${size}</h3><p>Результат розраховано за введеними мірками як загальну підказку. Для конкретного виробу перевірте доступність розміру в картці товару.</p><button type="button" class="btn btn-dark btn-block" id="save-measurements">Зберегти мірки на цьому пристрої</button></div>`;$('#save-measurements').addEventListener('click',()=>{write('measurements',{ch,wa,hip,size});toast('Мірки збережено на цьому пристрої')})});overlay.querySelector('#contact-form')?.addEventListener('submit',e=>{e.preventDefault();closeModal();toast('Дякуємо! Форма працює в демо-режимі; повідомлення не відправлено на сервер.')});if (type === 'checkout') setupCheckoutValidation(overlay.querySelector('#checkout-form'), () => { cart=[];saveCart(); });overlay.querySelector('#reset-form')?.addEventListener('submit',e=>{e.preventDefault();closeModal();toast('Демо: лист не відправлявся, підключіть сервіс авторизації.')});}
 // Update the existing cart nodes in place: no modal flash, lost scroll or focus.
 function refreshCartModal(overlay,button,remove=false){
  const row=button.closest('.cart-item');

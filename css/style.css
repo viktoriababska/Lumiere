@@ -3846,3 +3846,50 @@ body, button, input, textarea, select {
   .modal-close {min-width:44px;min-height:44px;}
   .checkout-form .checkout-field input {min-height:48px;}
 }
+
+
+/* Lumiere targeted corrections: hero typography and narrow catalog alignment only. */
+/* Reduce the large hero heading; bring the supporting sentence closer in visual weight. */
+html body .hero-section .hero-title {
+  font-size: clamp(37px, 3.8vw, 52px) !important;
+  line-height: 1.13;
+}
+html body .hero-section .hero-desc {
+  font-size: 15px;
+  line-height: 1.7;
+}
+@media (max-width: 700px) {
+  html body .hero-section .hero-title {
+    font-size: clamp(31px, 8.4vw, 37px) !important;
+    line-height: 1.16;
+  }
+  html body .hero-section .hero-desc {
+    font-size: 14px;
+    line-height: 1.7;
+  }
+}
+/* Keep the catalog product actions aligned within each mobile row; preserve imagery and controls. */
+@media (max-width: 540px) {
+  .catalog-products > .product-card {
+    display: flex;
+    flex-direction: column;
+    align-self: stretch;
+    min-width: 0;
+  }
+  .catalog-products > .product-card > .product-image-box {
+    flex: 0 0 auto;
+    width: 100%;
+  }
+  .catalog-products > .product-card > .product-info {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-width: 0;
+  }
+  .catalog-products > .product-card > .product-info > .product-footer {
+    margin-top: auto;
+  }
+}
+@media (max-width: 359px) {
+  .catalog-products { grid-template-columns: 1fr !important; }
+}
